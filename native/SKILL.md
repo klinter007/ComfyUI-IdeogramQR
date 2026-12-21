@@ -5,7 +5,7 @@ description: Run the Ideogram 4.6 QR ControlNet from Python on CUDA using a prep
 
 # Ideogram QR
 
-Use the bundled `render.py` and [setup instructions](README.md). Keep the script, this file and the README together. Resolve script paths relative to this file. If installed separately, use absolute paths to the models, guide and AI Toolkit checkout.
+Use the bundled `render.py` and [setup instructions](README.md). Keep render.py, adapter_check.py, this file and the README together. Resolve script paths relative to this file. If installed separately, use absolute paths to the models, guide and AI Toolkit checkout.
 
 1. Check that the CUDA environment has the pinned AI Toolkit dependencies and access to the base model, text encoder and adapter. Verify the adapter against the supplied SHA256SUMS. If a required file is missing, identify it before rendering.
 2. Take an opaque RGB or grayscale guide with both dimensions divisible by 16. Render at the guide dimensions. Preserve its geometry. Ask for a prepared guide if missing. For a QR, use the complete code with clear margins on RGB (128, 128, 128). Leave the unused canvas gray.

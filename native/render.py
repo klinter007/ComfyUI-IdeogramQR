@@ -28,11 +28,19 @@ def arguments():
 
 
 def render(a):
+    if __package__:
+        from .adapter_check import open_adapter
+    else:
+        from adapter_check import open_adapter
+    with open_adapter(a.adapter) as weights:
+        _render(a, weights)
+
+
+def _render(a, weights):
     import torch
     import torch.nn.functional as F
     import numpy as np
     from PIL import Image
-    from safetensors import safe_open
     from toolkit.config_modules import ModelConfig
     from extensions_built_in.diffusion_models.ideogram4.ideogram46 import Ideogram46Model
 
@@ -72,16 +80,15 @@ def render(a):
         adapter.blocks = torch.nn.ModuleList(copy.deepcopy(block) for block in backbone.layers)
         adapter.outputs = torch.nn.ModuleList(torch.nn.Linear(dim, dim, device=device, dtype=torch.bfloat16)
                                               for _ in backbone.layers)
-        with safe_open(str(a.adapter), framework='pt', device='cpu') as weights:
-            keys = set(weights.keys())
-            state = adapter.state_dict()
-            if {key for key in keys if not key.endswith('.fp8_scale')} != set(state):
-                raise ValueError('Adapter keys do not match the 34-block release.')
-            for name, target in state.items():
-                value = weights.get_tensor(name)
-                if name + '.fp8_scale' in keys:
-                    value = value.float() * weights.get_tensor(name + '.fp8_scale').float()
-                target.copy_(value)
+        keys = set(weights.keys())
+        state = adapter.state_dict()
+        if {key for key in keys if not key.endswith('.fp8_scale')} != set(state):
+            raise ValueError('Adapter keys do not match the 34-block release.')
+        for name, target in state.items():
+            value = weights.get_tensor(name)
+            if name + '.fp8_scale' in keys:
+                value = value.float() * weights.get_tensor(name + '.fp8_scale').float()
+            target.copy_(value)
         adapter.eval()
 
         step = 0

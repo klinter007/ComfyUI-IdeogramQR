@@ -7,7 +7,7 @@ import math
 
 import torch
 import torch.nn.functional as F
-from safetensors import safe_open
+from .native.adapter_check import open_adapter
 
 import comfy.model_management
 import comfy.model_prefetch
@@ -31,7 +31,7 @@ class IdeogramQRControlNet:
         self.input_b = None
         self.blocks = [dict() for _ in range(NUM_BLOCKS)]   # name -> (cpu tensor, fp8 scale or None)
         self.heads = [None] * NUM_BLOCKS                    # (weight, bias) bf16 cpu
-        with safe_open(path, framework="pt", device="cpu") as f:
+        with open_adapter(path) as f:
             meta = f.metadata() or {}
             keys = set(f.keys())
             for k in sorted(keys):
@@ -66,7 +66,7 @@ class IdeogramQRControlNet:
         self.work = None          # GPU Ideogram4TransformerBlock, created on first use
         self.work_device = None
         self.resident = {}        # block index -> {name: bf16 gpu tensor} (optional speed-up)
-        logging.info(f"Ideogram QR ControlNet loaded to CPU RAM: {path} meta={meta} pinned={pin_memory}")
+        logging.info("Ideogram QR ControlNet loaded to CPU RAM (pinned=%s)", pin_memory)
 
     # ---- GPU side -----------------------------------------------------------------------------------------
     def _ensure_work(self, device):
