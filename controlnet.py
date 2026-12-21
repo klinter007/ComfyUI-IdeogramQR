@@ -121,38 +121,65 @@ class IdeogramQRControlNet:
             p.data.copy_(self._dequant(t, scale, device))
 
     def make_resident(self, count, device):
-        """Keep the first `count` blocks dequantized on the GPU (bf16, ~0.53 GB each).
-        With all 34, the output heads and input projection stay on the GPU too."""
+        """Keep exactly the first `count` blocks dequantized on the GPU (bf16, ~0.53 GB each), freeing any
+        beyond that so they stream from the CPU copy again. With all 34, the output heads and input
+        projection stay on the GPU too. Once the CPU copy is released, everything stays resident."""
         self._ensure_work(device)
         if self.cpu_released:
             return
-        for i in range(min(count, NUM_BLOCKS)):
+        count = max(0, min(int(count), NUM_BLOCKS))
+        trimmed = False
+        if count < NUM_BLOCKS and self.gpu_heads is not None:
+            self.gpu_heads = self.gpu_input = None
+            trimmed = True
+        for i in [i for i in self.resident if i >= count]:
+            del self.resident[i]
+            trimmed = True
+        if trimmed:
+            comfy.model_management.soft_empty_cache()
+        for i in range(count):
             if i not in self.resident:
                 self.resident[i] = {n: self._dequant(t, s, device) for n, (t, s) in self.blocks[i].items()}
-        if count >= NUM_BLOCKS and self.gpu_heads is None:
+        if count == NUM_BLOCKS and self.gpu_heads is None:
             bf = torch.bfloat16
             self.gpu_heads = [(w.to(device, bf), b.to(device, bf)) for w, b in self.heads]
             self.gpu_input = (self.input_w.to(device, bf), self.input_b.to(device, bf))
-        if count >= NUM_BLOCKS and self.release_cpu_copy:
+        if count == NUM_BLOCKS and self.release_cpu_copy:
             self.blocks = self.heads = None
             self.input_w = self.input_b = None
             self.cpu_released = True
             logging.info("Ideogram QR ControlNet: all blocks on %s, CPU copy released", device)
 
+    def _gpu_bytes(self, device):
+        """bf16 bytes this ControlNet already holds on `device`."""
+        if self.work_device != device:
+            return 0
+        n = sum(t.numel() for blk in self.resident.values() for t in blk.values())
+        if self.gpu_heads is not None:
+            n += sum(w.numel() + b.numel() for w, b in self.gpu_heads)
+            n += sum(t.numel() for t in self.gpu_input)
+        return n * 2
+
     def resident_plan(self, placement, resident_blocks, device):
-        """How many blocks to keep on the GPU. "manual" uses resident_blocks as given. "auto" keeps all 34
-        when the card has >= 32 GB and enough free VRAM right now, and falls back to resident_blocks otherwise."""
-        if placement != "auto" or len(self.resident) == NUM_BLOCKS or device.type != "cuda":
-            return NUM_BLOCKS if len(self.resident) == NUM_BLOCKS else resident_blocks
-        total = comfy.model_management.get_total_memory(device)
-        free = comfy.model_management.get_free_memory(device)
-        have = sum(sum(t.numel() for t in blk.values()) for blk in self.resident.values()) * 2
-        need = self.full_gpu_bytes - have + AUTO_HEADROOM
-        if total >= AUTO_MIN_TOTAL_VRAM and free >= need:
-            logging.info("Ideogram QR ControlNet: auto placement keeps all blocks on the GPU "
-                         "(%.1f GB free, %.1f GB needed)", free / 1024 ** 3, need / 1024 ** 3)
-            return NUM_BLOCKS
-        return resident_blocks
+        """How many blocks to keep on the GPU for this step.
+        manual: exactly resident_blocks. auto: all 34 when the card has >= 32 GB and the rest of the copy
+        fits in free VRAM with headroom to spare (re-checked every run, so a resident copy falls back to
+        resident_blocks when VRAM gets tight). With the CPU copy released, all 34: nothing to stream from."""
+        if self.cpu_released:
+            plan = NUM_BLOCKS
+        elif placement != "auto" or device.type != "cuda":
+            plan = int(resident_blocks)
+        else:
+            total = comfy.model_management.get_total_memory(device)
+            free = comfy.model_management.get_free_memory(device)
+            need = self.full_gpu_bytes - self._gpu_bytes(device) + AUTO_HEADROOM
+            plan = NUM_BLOCKS if total >= AUTO_MIN_TOTAL_VRAM and free >= need else int(resident_blocks)
+            if plan != getattr(self, "_last_plan", None):
+                logging.info("Ideogram QR ControlNet: auto placement keeps %d of %d blocks on the GPU "
+                             "(%.1f GB free, %.1f GB needed for all)", plan, NUM_BLOCKS,
+                             free / 1024 ** 3, need / 1024 ** 3)
+        self._last_plan = plan
+        return plan
 
     def release_gpu(self):
         if self.cpu_released:
@@ -290,8 +317,7 @@ class PreBlockPatch:
                         raise RuntimeError("Ideogram QR ControlNet: control map size does not match the latent size")
                     with comfy.model_prefetch.pause_malloc_graph():
                         count = self.cn.resident_plan(self.placement, self.resident_blocks, x.device)
-                        if count:
-                            self.cn.make_resident(count, x.device)
+                        self.cn.make_resident(count, x.device)
                         raw = self.cn.branch_raw(self.tokens, x, attn_mask, freqs_cis, adaln_input,
                                                  transformer_options, tare=self.tare, batched=self.batched)
                         self.residuals = {i: r.mul_(scale) for i, r in raw.items()}
