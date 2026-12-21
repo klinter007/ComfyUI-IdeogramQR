@@ -184,5 +184,15 @@
         0
       ]
     }
+  },
+  "42": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "40",
+        0
+      ],
+      "filename_prefix": "ideogram46_qr"
+    }
   }
 }

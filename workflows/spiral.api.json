@@ -1,0 +1,198 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ideogram_4.6_bf16.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "2": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+      "type": "ideogram4",
+      "device": "default"
+    }
+  },
+  "3": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "11": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "spiral-wide.png"
+    }
+  },
+  "13": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "2",
+        0
+      ],
+      "text": "Aerial travel photograph from a drone looking obliquely down over an Italian hill town at sunset. Terraces of small individual cream limestone cottages wind around a rounded hill, interleaved with thick dark green orchard trees and deep shadowed lanes. The tiled rooftops are separate buildings set at slightly different heights and angles, with individual chimneys, washing lines and occasional parked cars. Sun on the pale stone, long tree shadows, natural irregular street plan."
+    }
+  },
+  "20": {
+    "class_type": "IdeogramQRControlNetLoader",
+    "inputs": {
+      "controlnet_name": "ideogram46_qr_cn_02000_fp8.safetensors",
+      "pin_memory": true
+    }
+  },
+  "21": {
+    "class_type": "IdeogramQRApplyControlNet",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "controlnet": [
+        "20",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ],
+      "control_map": [
+        "11",
+        0
+      ],
+      "strength": 0.7,
+      "first_step": 1,
+      "last_step": 7,
+      "curve": "flat",
+      "qr_invert": false,
+      "resident_blocks": 0
+    }
+  },
+  "30": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "model": [
+        "21",
+        0
+      ],
+      "conditioning": [
+        "13",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Guider (CFG 1.0, distilled)"
+    }
+  },
+  "31": {
+    "class_type": "Ideogram4Scheduler",
+    "inputs": {
+      "steps": 12,
+      "width": [
+        "41",
+        0
+      ],
+      "height": [
+        "41",
+        1
+      ],
+      "mu": 1.25,
+      "std": 2.25,
+      "alpha": 0.25
+    },
+    "_meta": {
+      "title": "Ideogram 4.6 schedule (mu 1.25, std 2.25, alpha 0.25)"
+    }
+  },
+  "32": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "33": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 87231
+    },
+    "_meta": {
+      "title": "Seed"
+    }
+  },
+  "34": {
+    "class_type": "EmptyFlux2LatentImage",
+    "inputs": {
+      "width": [
+        "41",
+        0
+      ],
+      "height": [
+        "41",
+        1
+      ],
+      "batch_size": 1
+    }
+  },
+  "35": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": [
+        "33",
+        0
+      ],
+      "guider": [
+        "30",
+        0
+      ],
+      "sampler": [
+        "32",
+        0
+      ],
+      "sigmas": [
+        "31",
+        0
+      ],
+      "latent_image": [
+        "34",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Generate"
+    }
+  },
+  "40": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "35",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    }
+  },
+  "41": {
+    "class_type": "GetImageSize",
+    "inputs": {
+      "image": [
+        "11",
+        0
+      ]
+    }
+  },
+  "42": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "40",
+        0
+      ],
+      "filename_prefix": "ideogram46_spiral"
+    }
+  }
+}

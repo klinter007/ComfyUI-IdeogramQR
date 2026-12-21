@@ -1,27 +1,86 @@
-# Ideogram 4.6 QR ControlNet for ComfyUI
+# QR ControlNet for Ideogram 4.6
 
-Load the adapter with **Ideogram QR ControlNet Loader**. Connect it, the native Ideogram model, its VAE and an RGB image to **Ideogram QR Apply ControlNet**. Send the resulting model to the guider. Use the regular text encoder for your prompt.
+[Download the ControlNet-HF](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet) · [Python without ComfyUI](native/README.md) · [Agent skill](native/SKILL.md) · [Example prompts and images](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet#examples)
 
-[ControlNet weights and original examples](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet) · [Official Ideogram 4.6 dev weights](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) · [Python CLI for agents](native/README.md)
+Remember those stylized QR code generators we had in the early days of AI image generation? And how people later used that same ControlNet to create optical illusions and even drive video transitions?
 
-I trained the branch for these examples on four GPUs. The pictures use the 2,000-step checkpoint. The training guides were mostly binary maps made from photographs, with neutral gray for empty space.
+Pepperidge Farm remembers...
 
-I trained this version on all 34 blocks. That makes the adapter 10.43 GB. I had enough GPU time to test a few block layouts, but I still don’t know how many blocks a good QR needs. With more time, I’d train smaller branches on selected blocks and compare how often the images scan and how well the code fits into the scene.
+[![Trollface hidden in the rice and fillings of a sushi roll](docs/sushi-roll-material.png)](docs/sushi-roll-material.png?raw=true)
+
+I've been trying to train a ControlNet like that since forever. And what do you know, Ideogram released their model and, thanks to agentic coding and some elbow grease, it actually worked!
+
+I'm including two workflows using the same ControlNet. One for [QR codes](#place-the-code), which I hope catches on so we can stop scanning boring black-and-white boxes all day... and one for [optical illusions](#hide-an-image).
+
+## Pick how you want to run it
+
+I made [two ComfyUI workflows](workflows/) and a [skill for coding agents](native/SKILL.md). The skill runs the ControlNet directly in Python without ComfyUI. You can also [run the script yourself](native/README.md). Both paths use the same weights and take a guide and a prompt.
+
+## Install in ComfyUI
+
+1. Put this repository in `ComfyUI/custom_nodes/ComfyUI-IdeogramQR`. Use ComfyUI with native Ideogram 4.6 support. I used [this revision](https://github.com/Comfy-Org/ComfyUI/tree/de699d5f3fe0152b516a6542982941bd95267da8).
+2. Get the [Ideogram components](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) and the [ControlNet weights](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet/tree/main). The workflows look for these files under `ComfyUI/models/`.
+
+| Folder | File |
+| --- | --- |
+| diffusion_models | `ideogram_4.6_bf16.safetensors` |
+| text_encoders | `qwen3vl_8b_int8_convrot.safetensors` |
+| vae | `flux2-vae.safetensors` |
+| controlnet | `ideogram46_qr_cn_02000_fp8.safetensors` |
+
+3. Copy both PNGs from [workflows](workflows/) into `ComfyUI/input/`. Restart ComfyUI and open either workflow. If a filename differs, select your file in the corresponding loader.
+
+| Workflow | Guide | Strength | Active steps out of 12 | API |
+| --- | --- | --- | --- | --- |
+| [QR on a tiled wall](workflows/rickroll.json) | [QR](workflows/sphynx-guide.png) | 1.24 | 2–10 | [JSON](workflows/rickroll.api.json) |
+| [Spiral town](workflows/spiral.json) | [Spiral](workflows/spiral-wide.png) | 0.70 | 1–7 | [JSON](workflows/spiral.api.json) |
+
+The pack adds two nodes. **Ideogram QR ControlNet Loader** loads the adapter. **Ideogram QR Apply ControlNet** takes that adapter, the model, the VAE and your guide image. Connect its output to the guider. Both workflows use Euler, CFG 1 and the dimensions of the loaded guide.
 
 ## Place the code
 
-Start with an opaque RGB canvas at the output resolution. Fill it with neutral gray (128, 128, 128). Put the complete black-and-white QR where the scene has a surface to carry it. Keep the three corner marks and their clear margins intact. Leave the unused canvas gray.
+[![A ginger cat above a scannable QR code made of indigo and ivory quilt patches](docs/indigo-quilt.png)](docs/indigo-quilt.png?raw=true)
 
-![The same QR moves between five positions on a neutral gray canvas](docs/qr-placement.gif)
+[Open the original quilt PNG](docs/indigo-quilt.png?raw=true) and scan the fabric. Both ZXing and Apple Vision read the same Instagram Reel. I used strength 1.24 on steps 2–10 of 12.
 
-Give the subject, its hands and any props space outside the code. Tell the model what material makes the dark and light areas. The optional [prompt enhancer](docs/prompt-enhancer.txt) helps with that. Scan the original PNG and compare the decoded text with your intended payload.
+![The same QR in five positions on a neutral gray canvas](docs/qr-placement.gif)
 
-## Install and run
+Make an opaque RGB image at the output resolution. Use dimensions divisible by 16. Fill the canvas with RGB (128, 128, 128) and place the complete black and white QR on it. Keep the clear margin around the code. Leave the rest gray.
 
-1. Use a ComfyUI build with native Ideogram 4.6 support. The original inference build was `de699d5f3fe0152b516a6542982941bd95267da8`. Place this folder in `ComfyUI/custom_nodes/`.
-2. Install the BF16 diffusion model, Qwen3-VL text encoder and Flux2 VAE from the [official base components](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) in their respective model folders. Put `ideogram46_qr_cn_02000_fp8.safetensors` in `models/controlnet/`.
-3. Copy `workflows/sphynx-guide.png` into `ComfyUI/input/`. Restart ComfyUI and open `workflows/rickroll.json`. The API equivalent is `workflows/rickroll.api.json`. The graph reads canvas dimensions from the loaded image.
-4. For your own image, load a prepared guide with dimensions divisible by 16 and use the same dimensions for sampling. For a QR, use black and white modules on an opaque neutral-gray RGB canvas (128, 128, 128). Position the complete code before loading the image. Give the main subject the free space and describe the material that carries the pattern.
-5. The QR starter uses 12 Euler steps, CFG 1 and strength 1.24 on steps 2–10 inclusive. Scan the original output and compare the decoded text with your intended payload.
+I give the subject room outside the QR. If the cat is on the left and the code is on the right, I describe a wall on the right and what the tiles are made of. The [optional prompt enhancer](docs/prompt-enhancer.txt) can do that part for you. Paste it into an LLM with your idea and the placement.
 
-The adapter file is 9.72 GiB. Set resident blocks to zero to stream it from CPU memory. The original release samples ran on an H100 80 GB. Thanks to Luma for training compute and to Ideogram for the base weights. The code and weights have separate licenses.
+Scan the original PNG and check the destination. Check again after resizing or uploading it. Some of my favorite images don’t scan.
+
+## Hide an image
+
+[![The Ideogram wordmark hidden in a lagoon of flamingos](docs/flamingo-lagoon-middle.png)](docs/flamingo-lagoon-middle.png?raw=true)
+
+Squint at the flamingos. The Ideogram logo and lettering were in the guide. I left them out of the prompt.
+
+[![A man with a curled moustache hidden in the autumn trees of the Dolomites](docs/alpine-larches-middle.png)](docs/alpine-larches-middle.png?raw=true)
+
+Same settings, different guide. The moustache is in the trees. I used strength 0.9 on steps 1–7 of 12 for the landscape, the flamingos and the sushi roll.
+
+For the spiral, I described a town. I left the spiral out of the prompt. Try setting strength to zero and running the same seed again.
+
+For a face, give the features enough room to read at thumbnail size. I liked 0.8 on steps 1–11 for the poppies. Small lettering and simple logos were less predictable for me.
+
+## Hardware and memory
+
+The ControlNet weighs 10.43 GB (FP8). I ran inference on a single H100 80 GB. I haven't tested the minimum VRAM requirements yet.
+
+All the examples here were generated using the 2,000-step checkpoint. There's definitely room for improvement, especially around memory usage. I'd be happy, and proud, to see someone take this further.
+
+## Credits
+
+[QR Code Monster by Monster Labs](https://huggingface.co/monster-labs/control_v1p_sd15_qrcode_monster) was the inspiration for this project. Thanks to the authors of the [original ControlNet paper](https://arxiv.org/abs/2302.05543) for the architecture.
+
+I built the training code on top of the Ideogram implementation in [Ostris’s AI Toolkit](https://github.com/ostris/ai-toolkit/tree/636907df1ccc026bc2ac7f64b020378bfdacc339). The nodes use [ComfyUI’s native Ideogram support](https://github.com/Comfy-Org/ComfyUI).
+
+Thanks to [Luma](https://lumalabs.ai/) for letting me train this and providing the GPUs, and to [Ideogram](https://github.com/ideogram-oss/ideogram4.6) for releasing the weights.
+
+And thanks to [Banodoco](https://x.com/banodoco) for being the best community for open-source GenAI nerds.
+
+The [code license](LICENSE) and [model agreement](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet/blob/main/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) are separate.
+
+Gili Ben Shahar · [Portfolio](https://kbb.co.il/) · [Instagram](https://www.instagram.com/gilibenshahar/) · [X](https://x.com/GiliBenShahar) · [LinkedIn](https://www.linkedin.com/in/gilibenshahar/)

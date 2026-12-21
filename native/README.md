@@ -13,7 +13,8 @@ git clone --recursive https://github.com/ostris/ai-toolkit.git ai-toolkit
 git -C ai-toolkit checkout 636907df1ccc026bc2ac7f64b020378bfdacc339
 git -C ai-toolkit submodule update --init --recursive
 hf download ideogram-ai/Ideogram-4.6-dev --local-dir models/Ideogram-4.6-dev
-hf download gili123123/ideogram-4.6-qr-controlnet ideogram46_qr_cn_02000_fp8.safetensors --local-dir models
+hf download gili123123/ideogram-4.6-qr-controlnet ideogram46_qr_cn_02000_fp8.safetensors SHA256SUMS Notice.txt LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL --local-dir models
+(cd models && shasum -a 256 -c SHA256SUMS)
 PYTHONPATH="$PWD/ai-toolkit" python native/render.py \
   --base models/Ideogram-4.6-dev \
   --adapter models/ideogram46_qr_cn_02000_fp8.safetensors \
