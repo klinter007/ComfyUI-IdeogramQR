@@ -1,6 +1,6 @@
 # QR ControlNet for Ideogram 4.6
 
-[Download the ControlNet-HF](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet) · [Python without ComfyUI](native/README.md) · [Agent skill](native/SKILL.md) · [Example prompts and images](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet#examples)
+[Download the ControlNet-HF](https://huggingface.co/gilibenshahar/ideogram-4.6-qr-controlnet) · [Python without ComfyUI](native/README.md) · [Agent skill](native/SKILL.md) · [Example prompts and images](https://huggingface.co/gilibenshahar/ideogram-4.6-qr-controlnet#examples)
 
 Remember those stylized QR code generators we had in the early days of AI image generation? And how people later used that same ControlNet to create optical illusions and even drive video transitions?
 
@@ -19,7 +19,7 @@ I made [two ComfyUI workflows](workflows/) and a [skill for coding agents](nativ
 ## Install in ComfyUI
 
 1. Put this repository in `ComfyUI/custom_nodes/ComfyUI-IdeogramQR`. Use ComfyUI with native Ideogram 4.6 support. I used [this revision](https://github.com/Comfy-Org/ComfyUI/tree/de699d5f3fe0152b516a6542982941bd95267da8).
-2. Get the [Ideogram components](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) and the [ControlNet weights](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet/tree/main). The workflows look for these files under `ComfyUI/models/`.
+2. Get the [Ideogram components](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) and the [ControlNet weights](https://huggingface.co/gilibenshahar/ideogram-4.6-qr-controlnet/tree/main). The workflows look for these files under `ComfyUI/models/`.
 
 | Folder | File |
 | --- | --- |
@@ -81,6 +81,6 @@ Thanks to [Luma](https://lumalabs.ai/) for letting me train this and providing t
 
 And thanks to [Banodoco](https://x.com/banodoco) for being the best community for open-source GenAI nerds.
 
-The [code license](LICENSE) and [model agreement](https://huggingface.co/gili123123/ideogram-4.6-qr-controlnet/blob/main/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) are separate.
+The [code license](LICENSE) and [model agreement](https://huggingface.co/gilibenshahar/ideogram-4.6-qr-controlnet/blob/main/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) are separate.
 
 Gili Ben Shahar · [Portfolio](https://kbb.co.il/) · [Instagram](https://www.instagram.com/gilibenshahar/) · [X](https://x.com/GiliBenShahar) · [LinkedIn](https://www.linkedin.com/in/gilibenshahar/)
