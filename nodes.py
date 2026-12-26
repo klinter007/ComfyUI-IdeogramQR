@@ -25,14 +25,17 @@ class IdeogramQRControlNetLoader(io.ComfyNode):
                                default="ideogram46_qr_cn_02000_fp8.safetensors"),
                 io.Boolean.Input("pin_memory", default=True, advanced=True,
                                  tooltip="Pinned CPU RAM: faster block streaming."),
+                io.Boolean.Input("release_cpu_copy", default=False, optional=True, advanced=True,
+                                 tooltip="Free the CPU RAM copy once all 34 blocks are on the GPU (~9.7 GB). "
+                                         "Only takes effect when every block becomes resident."),
             ],
             outputs=[CONTROLNET.Output(display_name="controlnet")],
         )
 
     @classmethod
-    def execute(cls, controlnet_name, pin_memory=True) -> io.NodeOutput:
+    def execute(cls, controlnet_name, pin_memory=True, release_cpu_copy=False) -> io.NodeOutput:
         return io.NodeOutput(load_controlnet(folder_paths.get_full_path_or_raise("controlnet", controlnet_name),
-                                             pin_memory=pin_memory))
+                                             pin_memory=pin_memory, release_cpu_copy=release_cpu_copy))
 
 
 class IdeogramQRApplyControlNet(io.ComfyNode):
@@ -54,13 +57,17 @@ class IdeogramQRApplyControlNet(io.ComfyNode):
                 io.Int.Input("resident_blocks", default=0, min=0, max=34, advanced=True,
                              tooltip="Keep this many ControlNet blocks on the GPU (~0.53 GB each) for speed. "
                                      "0 = stream all blocks from CPU RAM."),
+                io.Combo.Input("gpu_placement", options=["auto", "manual"], default="auto", optional=True,
+                               advanced=True,
+                               tooltip="auto: keep all 34 blocks on the GPU when it has at least 32 GB and ~25 GB "
+                                       "free, otherwise use resident_blocks. manual: always use resident_blocks."),
             ],
             outputs=[io.Model.Output()],
         )
 
     @classmethod
     def execute(cls, model, controlnet, vae, control_map, strength, first_step, last_step, curve, qr_invert,
-                resident_blocks=0) -> io.NodeOutput:
+                resident_blocks=0, gpu_placement="auto") -> io.NodeOutput:
         cmap = control_map[:1, :, :, :3].mean(dim=-1)  # (1,H,W)
         if cmap.shape[1] % 16 or cmap.shape[2] % 16:
             raise ValueError("Ideogram QR Apply ControlNet: control map width and height must be multiples of 16")
@@ -68,7 +75,7 @@ class IdeogramQRApplyControlNet(io.ComfyNode):
             cmap = torch.where((cmap - 0.5).abs() < 0.005, cmap, 1.0 - cmap)
         tokens = encode_guide_tokens(model, vae, cmap)
         return io.NodeOutput(apply_controlnet(model, controlnet, tokens, strength, first_step, last_step, curve,
-                                              True, resident_blocks))
+                                              True, resident_blocks, placement=gpu_placement))
 
 
 class IdeogramQRExtension(ComfyExtension):

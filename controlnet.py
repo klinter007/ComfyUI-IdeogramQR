@@ -21,12 +21,19 @@ HEADS = 18
 ADALN = 512
 IN_CH = 129
 
+# "auto" placement keeps the whole ControlNet on the GPU only on cards with at least this much VRAM,
+# and only when that much is free on top of the bf16 copy (~19.5 GB).
+AUTO_MIN_TOTAL_VRAM = 32 * 1024 ** 3
+AUTO_HEADROOM = 6 * 1024 ** 3
+
 
 class IdeogramQRControlNet:
     """CPU-resident scaled-fp8 weights + one reusable GPU work block."""
 
-    def __init__(self, path: str, pin_memory: bool = True):
+    def __init__(self, path: str, pin_memory: bool = True, release_cpu_copy: bool = False):
         self.path = path
+        self.release_cpu_copy = release_cpu_copy
+        self.cpu_released = False
         self.input_w = None  # (4608, 129) bf16
         self.input_b = None
         self.blocks = [dict() for _ in range(NUM_BLOCKS)]   # name -> (cpu tensor, fp8 scale or None)
@@ -63,6 +70,12 @@ class IdeogramQRControlNet:
             raise ValueError(f"Ideogram QR ControlNet: input weight {tuple(self.input_w.shape)} != {(DIM, IN_CH)}")
         self.meta = meta
         self.pinned = pin_memory
+        # bf16 size of everything the all-on-GPU mode keeps resident.
+        n = sum(t.numel() for blk in self.blocks for t, _ in blk.values())
+        n += sum(w.numel() + b.numel() for w, b in self.heads) + self.input_w.numel() + self.input_b.numel()
+        self.full_gpu_bytes = n * 2
+        self.gpu_heads = None     # [(weight, bias)] bf16 on the GPU once every block is resident
+        self.gpu_input = None
         self.work = None          # GPU Ideogram4TransformerBlock, created on first use
         self.work_device = None
         self.resident = {}        # block index -> {name: bf16 gpu tensor} (optional speed-up)
@@ -71,6 +84,9 @@ class IdeogramQRControlNet:
     # ---- GPU side -----------------------------------------------------------------------------------------
     def _ensure_work(self, device):
         if self.work is None or self.work_device != device:
+            if self.cpu_released:
+                raise RuntimeError("Ideogram QR ControlNet: the CPU copy was released, so it cannot move to "
+                                   f"{device}. Reload the ControlNet (turn off release_cpu_copy).")
             blk = Ideogram4TransformerBlock(DIM, FFN, HEADS, 1e-5, ADALN, dtype=torch.bfloat16, device=device,
                                             operations=comfy.ops.manual_cast)
             # Current ComfyUI leaves Linear weights unset until load_state_dict.
@@ -85,6 +101,7 @@ class IdeogramQRControlNet:
                 raise ValueError(f"Ideogram QR ControlNet: block key mismatch {sorted(missing)[:6]}")
             self.work, self.work_device = blk, device
             self.resident = {}
+            self.gpu_heads = self.gpu_input = None
         return self.work
 
     def _dequant(self, t, scale, device):
@@ -104,13 +121,70 @@ class IdeogramQRControlNet:
             p.data.copy_(self._dequant(t, scale, device))
 
     def make_resident(self, count, device):
-        """Keep the first `count` blocks dequantized on the GPU (bf16, ~0.53 GB each)."""
+        """Keep exactly the first `count` blocks dequantized on the GPU (bf16, ~0.53 GB each), freeing any
+        beyond that so they stream from the CPU copy again. With all 34, the output heads and input
+        projection stay on the GPU too. Once the CPU copy is released, everything stays resident."""
         self._ensure_work(device)
-        for i in range(min(count, NUM_BLOCKS)):
+        if self.cpu_released:
+            return
+        count = max(0, min(int(count), NUM_BLOCKS))
+        trimmed = False
+        if count < NUM_BLOCKS and self.gpu_heads is not None:
+            self.gpu_heads = self.gpu_input = None
+            trimmed = True
+        for i in [i for i in self.resident if i >= count]:
+            del self.resident[i]
+            trimmed = True
+        if trimmed:
+            comfy.model_management.soft_empty_cache()
+        for i in range(count):
             if i not in self.resident:
                 self.resident[i] = {n: self._dequant(t, s, device) for n, (t, s) in self.blocks[i].items()}
+        if count == NUM_BLOCKS and self.gpu_heads is None:
+            bf = torch.bfloat16
+            self.gpu_heads = [(w.to(device, bf), b.to(device, bf)) for w, b in self.heads]
+            self.gpu_input = (self.input_w.to(device, bf), self.input_b.to(device, bf))
+        if count == NUM_BLOCKS and self.release_cpu_copy:
+            self.blocks = self.heads = None
+            self.input_w = self.input_b = None
+            self.cpu_released = True
+            logging.info("Ideogram QR ControlNet: all blocks on %s, CPU copy released", device)
+
+    def _gpu_bytes(self, device):
+        """bf16 bytes this ControlNet already holds on `device`."""
+        if self.work_device != device:
+            return 0
+        n = sum(t.numel() for blk in self.resident.values() for t in blk.values())
+        if self.gpu_heads is not None:
+            n += sum(w.numel() + b.numel() for w, b in self.gpu_heads)
+            n += sum(t.numel() for t in self.gpu_input)
+        return n * 2
+
+    def resident_plan(self, placement, resident_blocks, device):
+        """How many blocks to keep on the GPU for this step.
+        manual: exactly resident_blocks. auto: all 34 when the card has >= 32 GB and the rest of the copy
+        fits in free VRAM with headroom to spare (re-checked every run, so a resident copy falls back to
+        resident_blocks when VRAM gets tight). With the CPU copy released, all 34: nothing to stream from."""
+        if self.cpu_released:
+            plan = NUM_BLOCKS
+        elif placement != "auto" or device.type != "cuda":
+            plan = int(resident_blocks)
+        else:
+            total = comfy.model_management.get_total_memory(device)
+            free = comfy.model_management.get_free_memory(device)
+            need = self.full_gpu_bytes - self._gpu_bytes(device) + AUTO_HEADROOM
+            plan = NUM_BLOCKS if total >= AUTO_MIN_TOTAL_VRAM and free >= need else int(resident_blocks)
+            if plan != getattr(self, "_last_plan", None):
+                logging.info("Ideogram QR ControlNet: auto placement keeps %d of %d blocks on the GPU "
+                             "(%.1f GB free, %.1f GB needed for all)", plan, NUM_BLOCKS,
+                             free / 1024 ** 3, need / 1024 ** 3)
+        self._last_plan = plan
+        return plan
 
     def release_gpu(self):
+        if self.cpu_released:
+            return  # the GPU copy is the only copy
+        self.gpu_heads = self.gpu_input = None
         self.work = None
         self.work_device = None
         self.work_params = {}
@@ -127,8 +201,9 @@ class IdeogramQRControlNet:
         tok = tokens.to(dev, dt)
         if tok.shape[0] != B:
             tok = tok.expand(B, -1, -1)
-        w_in = self.input_w.to(dev, dt, non_blocking=self.pinned)
-        b_in = self.input_b.to(dev, dt, non_blocking=self.pinned)
+        w_in, b_in = self.gpu_input or (self.input_w, self.input_b)
+        w_in = w_in.to(dev, dt, non_blocking=self.pinned)
+        b_in = b_in.to(dev, dt, non_blocking=self.pinned)
         hint_g = F.linear(tok, w_in, b_in)
         states = [torch.cat((hidden[:, :-n], hidden[:, -n:] + hint_g), dim=1)]
         if tare:
@@ -148,7 +223,7 @@ class IdeogramQRControlNet:
         result = {}
         for i in range(NUM_BLOCKS):
             self._load_block(i, dev)
-            hw, hb = self.heads[i]
+            hw, hb = (self.gpu_heads or self.heads)[i]
             hw = hw.to(dev, dt, non_blocking=self.pinned)
             hb = hb.to(dev, dt, non_blocking=self.pinned)
             if batched and k > 1:
@@ -165,8 +240,8 @@ class IdeogramQRControlNet:
         return result
 
 
-def load_controlnet(path, pin_memory=True):
-    return IdeogramQRControlNet(path, pin_memory=pin_memory)
+def load_controlnet(path, pin_memory=True, release_cpu_copy=False):
+    return IdeogramQRControlNet(path, pin_memory=pin_memory, release_cpu_copy=release_cpu_copy)
 
 
 # ---- guide encoding --------------------------------------------------------------------------------------
@@ -212,10 +287,11 @@ class PreBlockPatch:
     """Installed as forward of every transformer layer. Residual i is added before layer i runs."""
 
     def __init__(self, cn: IdeogramQRControlNet, tokens, strength, first_step, last_step, curve, tare,
-                 resident_blocks=0, batched=True):
+                 resident_blocks=0, batched=True, placement="manual"):
         self.cn, self.tokens = cn, tokens
         self.strength, self.first, self.last, self.curve = float(strength), int(first_step), int(last_step), curve
         self.tare, self.resident_blocks, self.batched = bool(tare), int(resident_blocks), bool(batched)
+        self.placement = placement
         self.residuals = {}
         
 
@@ -240,8 +316,8 @@ class PreBlockPatch:
                     if x.shape[1] < n:
                         raise RuntimeError("Ideogram QR ControlNet: control map size does not match the latent size")
                     with comfy.model_prefetch.pause_malloc_graph():
-                        if self.resident_blocks:
-                            self.cn.make_resident(self.resident_blocks, x.device)
+                        count = self.cn.resident_plan(self.placement, self.resident_blocks, x.device)
+                        self.cn.make_resident(count, x.device)
                         raw = self.cn.branch_raw(self.tokens, x, attn_mask, freqs_cis, adaln_input,
                                                  transformer_options, tare=self.tare, batched=self.batched)
                         self.residuals = {i: r.mul_(scale) for i, r in raw.items()}
@@ -254,12 +330,14 @@ class PreBlockPatch:
         return forward
 
 
-def apply_controlnet(model, cn, tokens, strength, first_step, last_step, curve, tare, resident_blocks=0):
+def apply_controlnet(model, cn, tokens, strength, first_step, last_step, curve, tare, resident_blocks=0,
+                     placement="manual"):
     dm = model.get_model_object("diffusion_model")
     if getattr(dm, "ref_latent_proj", None) is None or len(getattr(dm, "layers", [])) != NUM_BLOCKS or getattr(dm.input_proj, "in_features", None) != 128:
         raise ValueError("Ideogram QR Apply ControlNet: needs a native Ideogram 4.6 model (34 layers, 128 channels)")
     m = model.clone()
-    patch = PreBlockPatch(cn, tokens, strength, first_step, last_step, curve, tare, resident_blocks)
+    patch = PreBlockPatch(cn, tokens, strength, first_step, last_step, curve, tare, resident_blocks,
+                          placement=placement)
     for i, layer in enumerate(dm.layers):
         m.add_object_patch(f"diffusion_model.layers.{i}.forward", patch.wrap(layer, i))
     return m

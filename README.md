@@ -69,6 +69,8 @@ For a face, give the features enough room to read at thumbnail size. I liked 0.8
 
 The ControlNet weighs 10.43 GB (FP8). I ran inference on a single H100 80 GB. I haven't tested the minimum VRAM requirements yet.
 
+By default the ControlNet sits in CPU RAM and streams to the GPU one block at a time. On cards with at least 32 GB and about 25 GB free, the Apply node's `gpu_placement` (advanced, default `auto`) keeps all 34 blocks on the GPU instead, which removes the per-step transfers. Smaller cards stream as before. Set it to `manual` to always use `resident_blocks`. With everything on the GPU, the loader's `release_cpu_copy` frees the ~9.7 GB RAM copy.
+
 All the examples here were generated using the 2,000-step checkpoint. There's definitely room for improvement, especially around memory usage. I'd be happy, and proud, to see someone take this further.
 
 ## Credits
